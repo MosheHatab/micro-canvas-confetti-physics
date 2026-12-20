@@ -5,29 +5,46 @@ import { getDevicePixelRatio, resizeCanvasToDisplay } from "./resize";
 /** Options for mounting the fullscreen confetti canvas. */
 export interface CanvasManagerOptions {
 	readonly zIndex: number;
+	/** Called with the new CSS viewport after the window is resized. */
+	readonly onResize?: (width: number, height: number) => void;
 }
 
 /** Manages the fixed overlay canvas lifecycle, resize, and cleanup. */
 export class CanvasManager {
 	private canvas: HTMLCanvasElement | null = null;
 	private ctx: CanvasRenderingContext2D | null = null;
-	private resizeObserver: ResizeObserver | null = null;
 	private unmountTimer: ReturnType<typeof setTimeout> | null = null;
-	private readonly zIndex: number;
+	private zIndex: number;
+	private readonly onResize: ((width: number, height: number) => void) | undefined;
+	private readonly handleResize = (): void => {
+		this.resize();
+		if (typeof window !== "undefined") {
+			this.onResize?.(window.innerWidth, window.innerHeight);
+		}
+	};
 
 	public constructor(options: CanvasManagerOptions) {
 		this.zIndex = options.zIndex;
+		this.onResize = options.onResize;
 	}
 
-	/** Creates or returns the existing fullscreen canvas and 2D context. */
-	public mount(): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+	/**
+	 * Creates or returns the existing fullscreen canvas and 2D context.
+	 * `zIndex` applies the latest burst's stacking order to the canvas.
+	 */
+	public mount(zIndex: number = this.zIndex): {
+		canvas: HTMLCanvasElement;
+		ctx: CanvasRenderingContext2D;
+	} {
 		if (typeof document === "undefined") {
 			throw new Error("Canvas cannot be mounted outside a browser environment.");
 		}
 
 		this.cancelUnmount();
+		this.zIndex = zIndex;
 
 		if (this.canvas !== null && this.ctx !== null) {
+			this.canvas.style.zIndex = String(zIndex);
 			return { canvas: this.canvas, ctx: this.ctx };
 		}
 
@@ -50,7 +67,7 @@ export class CanvasManager {
 		this.ctx = ctx;
 
 		this.resize();
-		this.attachResizeObserver();
+		this.attachResizeListeners();
 
 		return { canvas, ctx };
 	}
@@ -92,10 +109,7 @@ export class CanvasManager {
 	/** Disconnects observers and removes the canvas from the DOM. */
 	public destroy(): void {
 		this.cancelUnmount();
-		if (this.resizeObserver !== null) {
-			this.resizeObserver.disconnect();
-			this.resizeObserver = null;
-		}
+		this.detachResizeListeners();
 		if (this.canvas !== null) {
 			this.canvas.remove();
 			this.canvas = null;
@@ -103,11 +117,21 @@ export class CanvasManager {
 		}
 	}
 
-	/** Watches body size changes and resizes the canvas accordingly. */
-	private attachResizeObserver(): void {
-		if (typeof ResizeObserver === "undefined" || typeof document === "undefined") return;
-		this.resizeObserver = new ResizeObserver(() => this.resize());
-		this.resizeObserver.observe(document.body);
+	/**
+	 * The canvas covers the viewport, so it follows window size (not body
+	 * size, which misses height changes): window resize plus visualViewport
+	 * for mobile URL-bar and pinch changes.
+	 */
+	private attachResizeListeners(): void {
+		if (typeof window === "undefined") return;
+		window.addEventListener("resize", this.handleResize);
+		window.visualViewport?.addEventListener("resize", this.handleResize);
+	}
+
+	private detachResizeListeners(): void {
+		if (typeof window === "undefined") return;
+		window.removeEventListener("resize", this.handleResize);
+		window.visualViewport?.removeEventListener("resize", this.handleResize);
 	}
 }
 

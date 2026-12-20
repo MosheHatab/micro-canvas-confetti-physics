@@ -1,16 +1,26 @@
+import { MAX_ACTIVE_PARTICLES } from "../constants";
+import { getDevicePixelRatio } from "../dom/resize";
 import { cullDeadParticles, integrateParticles } from "../physics/spawn";
-import type { Particle, PhysicsConfig, ResolvedConfettiOptions, Viewport } from "../types";
+import type { Particle, ResolvedConfettiOptions, Viewport } from "../types";
 import { computeDeltaSeconds } from "../utils/clamp";
 import { drawParticles, drawParticlesHeatmap } from "./particle-renderer";
 import { RenderScheduler } from "./scheduler";
 
-/** Mutable simulation and render state for one active burst session. */
-export interface EngineState {
+/**
+ * One burst's pieces with the options they were launched with. Each burst
+ * keeps its own physics, trails, heat-map flag and origin, so a new burst
+ * never changes how pieces already in flight move or are culled.
+ */
+export interface Batch {
 	particles: Particle[];
-	options: ResolvedConfettiOptions;
+	readonly options: ResolvedConfettiOptions;
+}
+
+/** Mutable simulation and render state for the active session. */
+export interface EngineState {
+	batches: Batch[];
 	viewport: Viewport;
 	lastTimestamp: number;
-	originY: number;
 }
 
 /** Callbacks fired when the loop finishes a frame or runs out of pieces. */
@@ -36,23 +46,24 @@ export class FrameLoop {
 		return this.scheduler;
 	}
 
-	/** Number of pieces currently in the simulation. */
+	/** Number of pieces currently in the simulation, across all bursts. */
 	public get particleCount(): number {
-		return this.state?.particles.length ?? 0;
+		if (this.state === null) return 0;
+		let total = 0;
+		for (const batch of this.state.batches) total += batch.particles.length;
+		return total;
 	}
 
-	/** Starts the loop with initial state and a canvas context. */
-	public start(state: EngineState, ctx: CanvasRenderingContext2D): void {
-		this.state = state;
+	/** Adds a burst, starting the loop when it is idle. */
+	public addBatch(batch: Batch, viewport: Viewport, ctx: CanvasRenderingContext2D): void {
+		if (this.state === null) {
+			this.state = { batches: [], viewport, lastTimestamp: 0 };
+		}
 		this.ctx = ctx;
+		this.state.viewport = viewport;
+		this.state.batches.push(batch);
+		this.enforceParticleCap();
 		this.scheduler.start();
-	}
-
-	/** Adds more pieces to an already running burst. */
-	public appendParticles(particles: Particle[], options: ResolvedConfettiOptions): void {
-		if (this.state === null) return;
-		this.state.particles.push(...particles);
-		this.state.options = options;
 		this.scheduler.markDirty();
 	}
 
@@ -65,7 +76,38 @@ export class FrameLoop {
 
 	/** Returns true while pieces are still being simulated. */
 	public isActive(): boolean {
-		return this.state !== null && this.state.particles.length > 0;
+		return this.particleCount > 0;
+	}
+
+	/** Updates viewport dimensions after a window resize. */
+	public updateViewport(viewport: Viewport): void {
+		if (this.state !== null) {
+			this.state.viewport = viewport;
+			this.scheduler.markDirty();
+		}
+	}
+
+	/** Drops the oldest pieces when all bursts together exceed the global cap. */
+	private enforceParticleCap(): void {
+		if (this.state === null) return;
+		let excess = this.particleCount - MAX_ACTIVE_PARTICLES;
+		for (const batch of this.state.batches) {
+			if (excess <= 0) break;
+			const drop = Math.min(excess, batch.particles.length);
+			batch.particles.splice(0, drop);
+			excess -= drop;
+		}
+		this.removeFinishedBatches();
+	}
+
+	private removeFinishedBatches(): void {
+		if (this.state === null) return;
+		const batches = this.state.batches;
+		for (let i = batches.length - 1; i >= 0; i--) {
+			if ((batches[i] as Batch).particles.length === 0) {
+				batches.splice(i, 1);
+			}
+		}
 	}
 
 	private renderFrame(timestamp: number): void {
@@ -75,39 +117,31 @@ export class FrameLoop {
 
 		const dt = computeDeltaSeconds(state.lastTimestamp, timestamp);
 		state.lastTimestamp = timestamp;
+		const dpr = getDevicePixelRatio();
 
-		const config: PhysicsConfig = state.options.physics;
-		integrateParticles(
-			state.particles,
-			dt,
-			config,
-			state.options.trails,
-			state.options.trailLength,
-		);
-		cullDeadParticles(state.particles, state.viewport, state.originY);
-
+		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 		ctx.clearRect(0, 0, state.viewport.width, state.viewport.height);
-		if (state.options.debugVelocityHeatmap) {
-			drawParticlesHeatmap(ctx, state.particles, config);
-		} else {
-			drawParticles(ctx, state.particles, config, state.options.trails);
+
+		for (const batch of state.batches) {
+			const { options } = batch;
+			integrateParticles(batch.particles, dt, options.physics, options.trails, options.trailLength);
+			cullDeadParticles(batch.particles, state.viewport, options.origin.y);
+			if (options.debugVelocityHeatmap) {
+				drawParticlesHeatmap(ctx, batch.particles, options.physics, dpr);
+			} else {
+				drawParticles(ctx, batch.particles, options.physics, options.trails, dpr);
+			}
 		}
+		this.removeFinishedBatches();
 
-		const frameMs = this.scheduler.lastFrameMs;
-		this.callbacks.onFrame?.(state, frameMs);
+		this.callbacks.onFrame?.(state, this.scheduler.lastFrameMs);
 
-		if (state.particles.length === 0) {
+		if (state.batches.length === 0) {
 			this.scheduler.stop();
+			this.state = null;
 			this.callbacks.onEmpty();
 		} else {
 			this.scheduler.markDirty();
-		}
-	}
-
-	/** Updates viewport dimensions after a window resize. */
-	public updateViewport(viewport: Viewport): void {
-		if (this.state !== null) {
-			this.state.viewport = viewport;
 		}
 	}
 }

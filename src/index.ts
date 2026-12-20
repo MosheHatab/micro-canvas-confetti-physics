@@ -55,7 +55,11 @@ function ensureEngine(options: ResolvedConfettiOptions): Engine {
 		return engine;
 	}
 
-	const canvasManager = new CanvasManager({ zIndex: options.zIndex });
+	const canvasManager = new CanvasManager({
+		zIndex: options.zIndex,
+		// Keep clearing and culling in step with the window, mid-animation too.
+		onResize: (width, height) => engine?.frameLoop.updateViewport({ width, height }),
+	});
 	const frameLoop = new FrameLoop({
 		onEmpty: () => {
 			canvasManager.scheduleUnmount();
@@ -74,8 +78,10 @@ function ensureEngine(options: ResolvedConfettiOptions): Engine {
 
 /** Spawns a confetti burst and starts or extends the render loop. */
 function launchBurst(options?: ConfettiOptions): ConfettiHandle {
-	const resolved = parseConfettiOptions(options);
+	return launchResolved(parseConfettiOptions(options));
+}
 
+function launchResolved(resolved: ResolvedConfettiOptions): ConfettiHandle {
 	if (!canRunAnimation(resolved.disableForReducedMotion)) {
 		return { reset, isActive: () => false };
 	}
@@ -88,27 +94,14 @@ function launchBurst(options?: ConfettiOptions): ConfettiHandle {
 	eng.options = resolved;
 	eng.canvasManager.cancelUnmount();
 
-	const { ctx } = eng.canvasManager.mount();
-	const viewport = getViewport();
-	const particles = spawnParticles(resolved);
-
-	if (!eng.frameLoop.isActive()) {
-		eng.frameLoop.start(
-			{
-				particles,
-				options: resolved,
-				viewport,
-				lastTimestamp: 0,
-				originY: resolved.origin.y,
-			},
-			ctx,
-		);
-	} else {
-		eng.frameLoop.appendParticles(particles, resolved);
-	}
-
+	const { ctx } = eng.canvasManager.mount(resolved.zIndex);
 	eng.canvasManager.resize();
-	eng.frameLoop.updateViewport(viewport);
+	// Each burst keeps its own options (physics, trails, origin) while in flight.
+	eng.frameLoop.addBatch(
+		{ particles: spawnParticles(resolved), options: resolved },
+		getViewport(),
+		ctx,
+	);
 
 	return {
 		reset,
@@ -124,10 +117,15 @@ function launchPromise(options?: ConfettiOptions): Promise<void> {
 		return Promise.resolve();
 	}
 
+	if (typeof document === "undefined") {
+		return Promise.resolve();
+	}
+
 	return new Promise<void>((resolve) => {
 		const eng = ensureEngine(resolved);
 		eng.promiseResolvers.push(resolve);
-		launchBurst(options);
+		// Options are parsed once and reused for the burst.
+		launchResolved(resolved);
 	});
 }
 
@@ -154,9 +152,8 @@ export const confetti: ConfettiFn = Object.assign(
 );
 
 /** Fires a series of bursts on a timeline. Returns a handle to cancel or await. */
-export const confettiSequence: ConfettiSequenceFn = (
-	steps: readonly ConfettiSequenceStep[],
-) => runSequence(steps);
+export const confettiSequence: ConfettiSequenceFn = (steps: readonly ConfettiSequenceStep[]) =>
+	runSequence(steps);
 
 /** Alias for {@link confettiSequence}. */
 export { confettiSequence as sequence };

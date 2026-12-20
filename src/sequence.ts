@@ -5,14 +5,16 @@ type BurstFn = (options?: ConfettiOptions) => { reset: () => void; isActive: () 
 /**
  * Builds a sequence runner that schedules bursts through the given trigger function.
  */
-export function createSequenceRunner(burst: BurstFn): (
-	steps: readonly ConfettiSequenceStep[],
-) => ConfettiSequenceHandle {
+export function createSequenceRunner(
+	burst: BurstFn,
+): (steps: readonly ConfettiSequenceStep[]) => ConfettiSequenceHandle {
 	return (steps: readonly ConfettiSequenceStep[]): ConfettiSequenceHandle => {
 		const timers: ReturnType<typeof setTimeout>[] = [];
 		let cancelled = false;
+		let settle: () => void = () => undefined;
 
 		const promise = new Promise<void>((resolve) => {
+			settle = resolve;
 			if (steps.length === 0) {
 				resolve();
 				return;
@@ -40,6 +42,8 @@ export function createSequenceRunner(burst: BurstFn): (
 				for (const timer of timers) {
 					clearTimeout(timer);
 				}
+				// A cancelled sequence still settles, so `await handle.promise` never hangs.
+				settle();
 			},
 			promise,
 		};

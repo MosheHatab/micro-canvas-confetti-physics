@@ -24,6 +24,25 @@ export const SETTLE_VELOCITY_THRESHOLD = 0.05;
 export const SETTLE_Y_OFFSET = 50;
 
 export const MAX_DEVICE_PIXEL_RATIO = 3;
+
+/**
+ * `ticks` are counted in frames of a 60 Hz display. Lifetimes advance by
+ * elapsed time (dt * 60), so a burst lasts as long on a 120 Hz screen as on 60 Hz.
+ */
+export const TICKS_PER_SECOND = 60;
+
+/**
+ * Most pieces on screen across all bursts. Rapid clicks or long sequences
+ * would otherwise grow without bound; the oldest pieces are dropped first.
+ */
+export const MAX_ACTIVE_PARTICLES = 1500;
+
+/** Debug velocity heat map: speed that maps to the hottest color. */
+export const HEATMAP_MAX_SPEED = 80;
+/** Heat map colors are precomputed in this many steps (no per-piece strings). */
+export const HEATMAP_COLOR_STEPS = 32;
+/** Opacity of the oldest trail ghost, relative to the piece. */
+export const TRAIL_MAX_ALPHA = 0.35;
 export const UNMOUNT_DEBOUNCE_MS = 500;
 export const DEFAULT_TRAIL_LENGTH = 6;
 

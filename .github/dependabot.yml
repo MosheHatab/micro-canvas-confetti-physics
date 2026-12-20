@@ -4,9 +4,22 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 5
     groups:
-      dev-dependencies:
-        dependency-type: development
-        update-types:
-          - minor
-          - patch
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Major upgrades change APIs: do them on purpose, not from a bot PR.
+      # Vulnerable packages are still caught by `npm audit` in CI.
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ['*']
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']

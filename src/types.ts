@@ -125,13 +125,16 @@ export interface ResolvedConfettiOptions {
 
 /** Handle returned from a burst, with reset and status helpers. */
 export interface ConfettiHandle {
+	/** Same as the global `reset()`: stops all bursts and removes the canvas. */
 	readonly reset: () => void;
+	/** True while any confetti is on screen (all bursts share one canvas). */
 	readonly isActive: () => boolean;
 }
 
 /** Callable confetti API with promise and snapshot helpers attached. */
 export type ConfettiFn = {
 	(options?: ConfettiOptions): ConfettiHandle;
+	/** Resolves when every piece on screen has finished (not only this burst's), or on reset(). */
 	promise(options?: ConfettiOptions): Promise<void>;
 	snapshot(): string | null;
 };
@@ -149,6 +152,4 @@ export type ConfettiSequenceHandle = {
 };
 
 /** Runs bursts on a schedule. */
-export type ConfettiSequenceFn = (
-	steps: readonly ConfettiSequenceStep[],
-) => ConfettiSequenceHandle;
+export type ConfettiSequenceFn = (steps: readonly ConfettiSequenceStep[]) => ConfettiSequenceHandle;

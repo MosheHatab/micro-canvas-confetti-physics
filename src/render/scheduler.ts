@@ -59,6 +59,10 @@ export class RenderScheduler {
 			this.lastFrameDurationMs = performance.now() - start;
 			this.lastFrameTimestamp = timestamp;
 		}
-		this.frameHandle = requestAnimationFrame(this.loop);
+		// render() may have stopped the loop (last piece gone): do not schedule
+		// another frame in that case.
+		if (this.running) {
+			this.frameHandle = requestAnimationFrame(this.loop);
+		}
 	}
 }

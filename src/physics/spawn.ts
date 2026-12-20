@@ -1,8 +1,13 @@
-import { CULL_MARGIN, SETTLE_VELOCITY_THRESHOLD, SETTLE_Y_OFFSET } from "../constants";
+import {
+	CULL_MARGIN,
+	SETTLE_VELOCITY_THRESHOLD,
+	SETTLE_Y_OFFSET,
+	TICKS_PER_SECOND,
+} from "../constants";
 import type { Particle, PhysicsConfig, ResolvedConfettiOptions, Viewport } from "../types";
 import { degreesToRadians } from "../utils/clamp";
 import { pickRandom, randomInRange } from "../utils/random";
-import { applyDrag2D } from "./drag";
+import { dragFactor } from "./drag";
 
 /** Builds one piece with randomized size, color, and initial velocity. */
 function createBaseParticle(
@@ -70,7 +75,13 @@ export function spawnParticles(options: ResolvedConfettiOptions): Particle[] {
 
 		if (options.createParticle) {
 			const overrides = options.createParticle(i, particle);
-			particle = { ...particle, ...overrides, spawnX: particle.spawnX, spawnY: particle.spawnY, burstRadius: particle.burstRadius };
+			particle = {
+				...particle,
+				...overrides,
+				spawnX: particle.spawnX,
+				spawnY: particle.spawnY,
+				burstRadius: particle.burstRadius,
+			};
 		}
 
 		particles.push(particle);
@@ -79,16 +90,20 @@ export function spawnParticles(options: ResolvedConfettiOptions): Particle[] {
 	return particles;
 }
 
-/** Appends the current position to a piece's motion trail. */
+/**
+ * Appends the current position to a piece's motion trail, in place. The
+ * arrays are read-only for consumers; mutating them here avoids allocating
+ * two new arrays per piece per frame.
+ */
 function pushTrail(particle: Particle, maxLength: number): void {
-	const x = [...particle.trailX, particle.x];
-	const y = [...particle.trailY, particle.y];
-	if (x.length > maxLength) {
+	const x = particle.trailX as number[];
+	const y = particle.trailY as number[];
+	x.push(particle.x);
+	y.push(particle.y);
+	while (x.length > maxLength) {
 		x.shift();
 		y.shift();
 	}
-	particle.trailX = x;
-	particle.trailY = y;
 }
 
 /** Advances one piece by a single simulation step. */
@@ -105,9 +120,9 @@ export function integrateParticle(
 
 	particle.vy += config.gravity * dt;
 
-	const dragged = applyDrag2D(particle.vx, particle.vy, config.drag, dt);
-	particle.vx = dragged.vx;
-	particle.vy = dragged.vy;
+	const drag = dragFactor(config.drag, dt);
+	particle.vx *= drag;
+	particle.vy *= drag;
 
 	particle.x += particle.vx * dt;
 	particle.y += particle.vy * dt;
@@ -122,10 +137,11 @@ export function integrateParticle(
 		const lifeRatio = Math.max(0, particle.ticks / particle.ticksMax);
 		particle.opacity = lifeRatio * (1 - config.decay);
 	} else if (config.decay > 0) {
-		particle.opacity = Math.max(0, particle.opacity - config.decay * dt * 60);
+		particle.opacity = Math.max(0, particle.opacity - config.decay * dt * TICKS_PER_SECOND);
 	}
 
-	particle.ticks -= 1;
+	// Time-based, not per-frame: same lifetime at 60, 120 or 144 Hz.
+	particle.ticks -= dt * TICKS_PER_SECOND;
 }
 
 /** Advances every piece in the array by one simulation step. */
@@ -142,11 +158,7 @@ export function integrateParticles(
 }
 
 /** Returns true when a piece should be removed from the simulation. */
-export function isParticleDead(
-	particle: Particle,
-	viewport: Viewport,
-	originY: number,
-): boolean {
+export function isParticleDead(particle: Particle, viewport: Viewport, originY: number): boolean {
 	if (particle.ticks <= 0) return true;
 	if (particle.opacity <= 0) return true;
 	if (particle.burstRadius > 0) {
