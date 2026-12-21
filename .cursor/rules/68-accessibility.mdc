@@ -1,0 +1,15 @@
+---
+description: Accessibility for the library's rendered output and demo.
+globs: ["src/**/*", "demo/**/*", "examples/**/*"]
+alwaysApply: false
+---
+# Accessibility (library)
+
+_Adapted from the lobby-admin-portal / lobby-app rule set (2026-12-21)._
+
+- The confetti canvas is decorative: `aria-hidden="true"`, `pointer-events: none`, and it never covers or steals focus from page content.
+- Honour `prefers-reduced-motion`: reduce or skip non-essential animation, and expose an option for callers.
+- Colours that carry meaning meet contrast (3:1 against the background for graphics) and are not the
+  only signal: offer labels, patterns or values.
+- Anything interactive is reachable by keyboard with a visible focus indicator.
+- The demo page passes the same bar: labels on controls, headings in order, keyboard usable.
